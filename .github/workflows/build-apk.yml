@@ -1,0 +1,81 @@
+name: Build Archivpn APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate launcher icons from Mario image if present
+        run: |
+          python3 - <<'EOF'
+          import os
+          from PIL import Image
+
+          src_candidates = [
+              "assets/mario_icon.png",
+              "assets/mario_icon.jpg",
+              "assets/mario_icon.jpeg",
+              "app/src/main/assets/mario_icon.png"
+          ]
+          src_path = next((p for p in src_candidates if os.path.isfile(p)), None)
+          if not src_path:
+              print("Aucune image Mario trouvée dans assets/, conservation des icônes existantes.")
+              raise SystemExit(0)
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          img = Image.open(src_path).convert("RGBA")
+          for folder, size in densities.items():
+              out_dir = os.path.join("app", "src", "main", "res", folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = img.resize((size, size), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"), format="PNG")
+              resized.save(os.path.join(out_dir, "ic_launcher_round.png"), format="PNG")
+          print(f"Icônes générées depuis {src_path}")
+          EOF
+
+      - name: Grant execute permission on gradlew
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          else
+            echo "gradlew introuvable : assurez-vous d'ajouter gradlew et gradle/wrapper/ avant le build complet."
+            exit 1
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Archivpn-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
